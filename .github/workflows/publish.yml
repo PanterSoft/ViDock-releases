@@ -1,0 +1,43 @@
+name: Publish
+
+# ViDock's release build pushes a branch incoming/<tag> with the files in dist/.
+# This checks them as the updater does, publishes them and deletes the branch.
+# Tags with a hyphen become pre-releases; those ending in -draft stay a draft, to try this out.
+on:
+  push:
+    branches: ["incoming/v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check signature and checksums
+        working-directory: dist
+        run: |
+          xxd -r -p SHA256SUMS.txt.sig > "$RUNNER_TEMP/sig"
+          openssl pkeyutl -verify -pubin -inkey ../update-key.pem -rawin -in SHA256SUMS.txt -sigfile "$RUNNER_TEMP/sig"
+          sha256sum --check --strict SHA256SUMS.txt
+          # Nothing goes out that the signed list doesn't name.
+          diff <(ls | grep -v '^SHA256SUMS') <(awk '{print $2}' SHA256SUMS.txt | sort)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          tag=${BRANCH#incoming/}
+          options=()
+          [[ "$tag" == *-* ]] && options+=(--prerelease)
+          [[ "$tag" == *-draft ]] && options+=(--draft)
+          gh release create "$tag" dist/* --target main --title "ViDock $tag" --notes-file notes.md "${options[@]}"
+      - name: Delete the branch
+        if: always()
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: git push origin --delete "$BRANCH"
